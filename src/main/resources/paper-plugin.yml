@@ -1,0 +1,8 @@
+name: Randoom
+version: '0.0.1'
+main: edu.shch.mine.randoom.Randoom
+api-version: '1.21'
+load: STARTUP
+description: Minesweeper in Minecraft
+author: Me
+website: https://c0mpl3x.one
