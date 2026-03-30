@@ -1,6 +1,5 @@
 package edu.shch.mine.randoom.weaponry;
 
-import edu.shch.mine.randoom.Randoom;
 import lombok.AllArgsConstructor;
 import org.bukkit.Location;
 import org.bukkit.Material;

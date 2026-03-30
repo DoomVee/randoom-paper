@@ -2,75 +2,58 @@
 
 ## Minecraft Kinematics
 
-If we set:
-$$
-v_x = v_y = 3\frac{m}{t}
-$$
-and measure the distance that the player is propelled on a flat surface,
-we measure a $\Delta x = 21.66 - 0.5 = 21.16$ meters.
+In `net.minecraft.world.entity.LivingEntity#travelInAir`
+this code is present:
+```java
+public static final double DEFAULT_BASE_GRAVITY = 0.08;
 
-However, if we set:
-$$
-v_x = 3\frac{m}{t} \quad v_y = 1.5\frac{m}{t}
-$$
-and measure the distance that the player is propelled on a flat surface,
-we measure a $\Delta x = 21.156 - 0.5 = 20.656$ meters.
+private void travelInAir(Vec3 travelVector) {
+    BlockPos blockPosBelowThatAffectsMyMovement = this.getBlockPosBelowThatAffectsMyMovement();
+    float f = this.onGround() ? this.level().getBlockState(blockPosBelowThatAffectsMyMovement).getBlock().getFriction() : 1.0F;
+    
+    // Horizontal Friction
+    float f1 = f * 0.91F;
+    
+    /* Inlined 
+       - #handleRelativeFrictionAndCalculateMovement,
+       - #getFrictionInfluencedSpeed
+     */
+    float frictionSpeed = this.onGround() ? this.getSpeed() * (0.21600002F / (f * f * f)) : this.getFlyingSpeed();
+    this.moveRelative(frictionSpeed, travelVector);
+    this.setDeltaMovement(this.handleOnClimbable(this.getDeltaMovement()));
+    this.move(MoverType.SELF, this.getDeltaMovement());
+    Vec3 vec3 = this.getDeltaMovement();
+    if ((super.horizontalCollision || this.jumping) && (this.onClimbable() || super.wasInPowderSnow && PowderSnowBlock.canEntityWalkOnPowderSnow(this))) {
+        vec3 = new Vec3(vec3.x, 0.2, vec3.z);
+    }
+    
+    double d = vec3.y;
+    /* Omitted: Levitation Handling */
+    if (this.level().isClientSide() && !this.level().hasChunkAt(blockPosBelowThatAffectsMyMovement)) {
+        if (this.getY() > (double)this.level().getMinY()) {
+            d = -0.1;
+        } else {
+            d = 0.0;
+        }
+    } else {
+        /* Inlined
+            - #getEffectiveGravity
+            - #getGravity
+         */
+        boolean flag = this.getDeltaMovement().y <= (double)0.0F;
+        float worldGravity = this.isNoGravity() ? (double)0.0F : DEFAULT_BASE_GRAVITY;
+        float effectiveGravity = flag && this.hasEffect(MobEffects.SLOW_FALLING) ? Math.min(worldGravity, 0.01) : worldGravity;
+        d -= effectiveGravity;
+    }
 
-Considering that the flight takes about 3-4 seconds.
-I am very doubtful that the velocity is in ticks, otherwise,
-given there's no horizontal deceleration, we'd be traveling for:
-$\frac{21.16}{3} \approx 7.05\overline{6}t$, which is much less than a second.
+    if (this.shouldDiscardFriction()) {
+        this.setDeltaMovement(vec3.x, d, vec3.z);
+    } else {
+        float f2 = this instanceof FlyingAnimal ? f1 : 0.98F;
+        this.setDeltaMovement(vec3.x * (double)f1, d * (double)f2, vec3.z * (double)f1);
+    }
 
-We can set exact velocities (in whatever unit they are being set)
-and measure exact distances.
+}
+```
 
-This gives us the following table:
-
-| ${}_{v_x}\backslash{}^{v_y}$ | $32\frac{m}{t}$ | $20\frac{m}{t}$ | $5\frac{m}{t}$ | $3\frac{m}{t}$ | $1.5\frac{m}{t}$ | $1\frac{m}{t}$ | $0.5\frac{m}{t}$ | $0.25\frac{m}{t}$ | $0.1\frac{m}{t}$ | $0\frac{m}{t}$ |
-|------------------------------|-----------------|-----------------|----------------|----------------|------------------|----------------|------------------|-------------------|------------------|----------------|
-| $3\frac{m}{t}$               | $21.16m$        | $21.16m$        | $21.16m$       | $21.16m$       | $20.66m$         | $19.18m$       | $16.91m$         | $13.65m$          | $10.20m$         | $7.92m$        |
-| $1.5\frac{m}{t}$             |                 |                 | $10.57m$       | $10.57m$       | $10.33m$         |                |                  |                   |                  | $3.95m$        |
-| $1\frac{m}{t}$               |                 |                 | $7.036m$       | $7.04m$        | $6.88m$          |                |                  |                   |                  | $2.64m$        |
-| $0\frac{m}{t}$               |                 |                 | $0m$           | $0m$           | $0m$             |                |                  |                   |                  | $0m$           |
-
-From this we can see the linear relationship $v_x \sim \Delta x$.
-The table values can be described by: $\Delta x \approx 7.04v_x$ for $v_y = 3\frac{m}{t}$.
-
-These experiments also confirm an observation from the
-[Minecraft Wiki](https://minecraft.wiki/w/Entity#Motion) regarding the
-Terminal Velocity of a Player: $3.92\frac{m}{t}$ is the terminal velocity.
-
-The closest combination of velocities just before the "visible cap", that I have measured gotta be:
-$$
-v_x = 3\frac{m}{t}, v_y = 1.5\frac{m}{t}, \Rightarrow v = \begin{pmatrix}3\\1.5\\0\end{pmatrix} \Rightarrow |v| = \sqrt{3^2 + 1.5^2} \approx 3.35 \frac{m}{t} < 3.92 \frac{m}{t}
-$$
-
-For the implementation, I assume that vectors are simply "trimmed" to satisfy the terminal velocity.
-
-The gravity is also noted in that same article as $g = -0.08 \frac{m}{t^2}$.
-If we use that value for computing the point at which we reach the peak, we get:
-$$
-\begin{align*}
-    v_{y,0} &= gt\\
-    t &= \frac{v_{y,0}}{g} \overset{v_{y,0} = 3\frac{m}{t}}{=} \frac{3}{0.08} = 37.5t = 1s\ 17.5t\\
-    s(t) &\overset{v_{x,0} = 1.5m\frac{m}{t}}{=} v_x t \Rightarrow s(2t) = 1.5\frac{m}{t}\ \cdot\ 2\ \cdot\ 37.5t = 111.5m
-\end{align*}
-$$
-
-***
-
-$$
-\begin{align*}
-s_x &= v_x t\\
-t &= \frac{s_x}{v_x} \overset{v_x = 3\frac{m}{t}, v_{y,0} = 1.5m\frac{m}{t}}{=} \frac{20.66m}{3\frac{m}{t}} = 6.8866t
-\end{align*}
-$$
-
-$$
-\begin{align*}
-s_y &= a_yt^2 + v_{y,0}t\\
-a_y &= \frac{s_y - v_{y,0}t}{t^2}
-zo\end{align*}
-$$
-
-And that seems like a very reasonable value!
+The Physics Calculations are still W.I.P.
